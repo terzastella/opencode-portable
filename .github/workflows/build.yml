@@ -1,8 +1,9 @@
 name: build
 
-# Least privilege: both jobs only read the repo. The fat job additionally
-# executes a downloaded upstream binary: its token is blanked on exec steps
-# so a trojaned payload cannot exfiltrate it.
+# Least privilege: the fast job only reads the repo. The fat job (tags only)
+# also needs contents: write to create the GitHub release, and it executes a
+# downloaded upstream binary: its token is blanked on exec steps so a trojaned
+# payload cannot exfiltrate it.
 permissions:
   contents: read
 
@@ -83,6 +84,9 @@ jobs:
   build-fat:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
+    # Only this job writes: it creates the release from the built assets.
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -121,3 +125,24 @@ jobs:
           $left = Get-ChildItem -LiteralPath $ws -Force | Where-Object { $_.Name -ne 'probe.txt' }
           if ($left) { throw ("workspace not clean: " + ($left.Name -join ', ')) }
           Write-Host 'fat pipeline OK.'
+
+      - name: Create GitHub release
+        # Tag push -> publish the verified assets. Idempotent: a re-run keeps
+        # the existing release instead of failing. `gh` ships on windows-latest.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "release $tag already exists; nothing to do."
+            exit 0
+          }
+          gh release create $tag `
+            dist/OpencodePortable.exe `
+            dist/OpencodePortable.exe.sha256 `
+            dist/OpencodePortable.exe.cdx.json `
+            --title $tag --generate-notes --latest --verify-tag
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed ($LASTEXITCODE)" }
+          Write-Host "release $tag created."

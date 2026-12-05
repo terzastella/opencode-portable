@@ -34,6 +34,8 @@ secrets.json
 *.sha256
 !UPSTREAM_VERSION.sha256
 *.cdx.json
+# Local session handoff notes, never part of the repo.
+NOTES.md
 .DS_Store
 Thumbs.db
 Desktop.ini

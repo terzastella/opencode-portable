@@ -30,6 +30,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) (essentials onl
   silently and retry later. Throttle cache is one file in host TEMP, removed
   by `--clean-host` and swept after 7 days.
 - `--update` and the auto-updater now share one download+verify routine.
+- Releases are created automatically on tag push: the `build-fat` CI job builds,
+  verifies and publishes the GitHub release from `dist/` with `gh release create`
+  (assets `OpencodePortable.exe`, `.sha256`, `.cdx.json`, `--latest`); re-runs are
+  idempotent.
 - Normal runs may touch the network for the daily self-update check and the
   startup payload check; this updates the previous "normal runs stay offline"
   promise (both env opt-outs restore it).

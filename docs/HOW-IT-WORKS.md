@@ -87,6 +87,7 @@ Config, data, cache and logs stay inside `./data` next to the scripts.
 - `scripts/setup.*` → v1: upstream GitHub zip/tar.gz into `bin/`; v2: npm registry `cli-<os>-<arch>-<version>.tgz` (`@opencode`, fallback `@opencode-ai`), `package/bin/opencode(.exe)` extracted (script flow; honors `GITHUB_TOKEN` only for github.com, fails fast on unsupported OS/arch)
 - `scripts/publish-fat.ps1` → uses the pinned version from `UPSTREAM_VERSION` (explicit `-Version/-Arch` win, RID matched), downloads v1 zip or v2 tgz (v2 re-zipped as `opencode.zip` so the runtime stays zip-only), embeds the zip, publishes the all-in-one exe into `dist/` (never committed), verifies via `--has-payload`
 - `scripts/pack-release.ps1` → `opencode-portable-win-x64.zip`; `scripts/pack-release.sh` → `opencode-portable-linux-macos.tar.gz`. Both secret-scan and never include `data/`, `bin/*`, `dist/` or local configs.
+- CI (`.github/workflows/build.yml`): a tag push `v*` runs `build-fat` (publish-fat + payload assert + smoke run) and then creates the GitHub release from `dist/` with `gh release create` (assets `OpencodePortable.exe`, `.sha256`, `.cdx.json`, `--latest`). Re-runs are idempotent (an existing release is left untouched).
 
 ## Payload updater (upstream opencode, before the picker)
 
