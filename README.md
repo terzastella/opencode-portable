@@ -18,7 +18,7 @@
   <a href="https://github.com/terzastella/opencode-portable/actions"><img src="https://github.com/terzastella/opencode-portable/actions/workflows/build.yml/badge.svg" alt="CI build"></a>
 </p>
 
-> Free models currently work with no login (verified Oct 2026) — but upstream
+> Free models currently work with no login (verified Dec 2026) - but upstream
 > gated them server-side before (`FreeTierError`, Sep 2026) and may do it
 > again. Backup plan, already built in: one-time Zen login
 > (`opencode auth login`, or `OPENCODE_API_KEY` per session): script
@@ -27,7 +27,7 @@
 > were **not tested** with this project: API keys are accepted per session
 > but provider setups are unverified.
 >
-> Tested with opencode `1.19.0` (snapshot version; setup scripts default to the pinned `UPSTREAM_VERSION`). v2 (`2.x`, npm tgz) stays opt-in via `-Version` for trials.
+> Tested with opencode `2.4.5` (pinned in `UPSTREAM_VERSION`; v2 ships as npm tgz, re-zipped as the embedded payload).
 
 ## Download
 
@@ -49,15 +49,16 @@ if ((Get-FileHash OpencodePortable.exe -Algorithm SHA256).Hash.ToLower() -ne (Ge
 2. **Pick the work folder** (explorer dialog, or drag-and-drop it into the console).
 3. **Work.** On close, everything the app wrote — config, cache, state, tmp,
    binary — is deleted with the per-run folder. Nothing else is written next
-   to the exe, except opt-in `auth/` (`--persist-auth`) and staged update
-   `OpencodePortable.new.exe` (`--update`).
+   to the exe, except opt-in `auth/` (`--persist-auth`) and a staged update
+   `OpencodePortable.new.exe` (`--update` or the daily background check). The
+   upstream opencode binary is cached in host TEMP, never next to the exe.
 
 ## Why portable
 
 | Concern | What you get |
 |---|---|
 | Isolation | Config, data, cache, state and temp live in `<workspace>/.opencode-portable-<timestamp>-<pid>-<rand>/`, deleted on exit — normal quit, X/Alt+F4, Ctrl+C and Task Manager kill included |
-| Offline | Embedded opencode binary, extracted on first run — no downloads by the launcher, ever (opencode's own model traffic and OS reputation checks still use the network) |
+| Offline | Embedded opencode binary, extracted on first run when no newer cached copy exists. With network, the launcher checks npm for a newer upstream opencode **before the folder picker** and caches the verified binary in host TEMP (`OPENCODE_PORTABLE_PAYLOAD_UPDATE=0` disables it). Offline or on failure it starts with the newest available (cache or embedded). opencode's own model traffic and OS reputation checks still use the network |
 | Fast startup | Skips the blocking 10–30 s `models.dev` fetch |
 | No login needed today | Free models currently work anonymously (upstream gated them once via `FreeTierError` — backup: one-time Zen login, scripts persist it in `data/`, exe wipes it unless `--persist-auth`, or `OPENCODE_API_KEY` per session, never stored) |
 | Concurrent runs | Each run gets its own folder — no sharing, no locks |
@@ -75,12 +76,15 @@ dir C:\opwatch-*.exe /s /b /a
 :: 3. host TEMP: crash/watchdog leftovers after failures:
 dir %TEMP%\opencode-portable-crash-* /a
 dir %TEMP%\opencode-portable-watchdog-*.log /a
-:: 4. no lingering processes (tasklist takes no wildcards):
+:: 4. payload cache (expected after a network run; --clean-host removes it):
+dir %TEMP%\opencode-portable-payload /a
+:: 5. no lingering processes (tasklist takes no wildcards):
 tasklist | findstr /I "opencode opwatch"
 ```
 
-Expected: only your files, only the exe, no processes. After any crash or
-forced kill, run `OpencodePortable.exe --clean "C:\path\to\workspace"` and
+Expected: only your files, only the exe, no processes. The TEMP payload cache is
+expected when the launcher downloaded a newer upstream; `--clean-host` removes
+it. After any crash or forced kill, run `OpencodePortable.exe --clean "C:\path\to\workspace"` and
 `--clean-host`, then re-check.
 
 <details>
@@ -109,13 +113,13 @@ Download the binary for your OS into `bin/` (binaries are **not** committed to g
 ```powershell
 # Windows
 .\scripts\setup.ps1
-# optionally: .\scripts\setup.ps1 -Version 1.19.0
+# optionally: .\scripts\setup.ps1 -Version 2.4.3
 ```
 
 ```bash
 # Linux / macOS
 ./scripts/setup.sh
-# optionally: ./scripts/setup.sh --version 1.19.0
+# optionally: ./scripts/setup.sh --version 2.4.3
 ```
 
 Run it:
@@ -195,7 +199,7 @@ Shortcuts launch `opencode-portable.cmd` with the custom icon from `assets/openc
 
 | Concern | What the launchers do |
 |---|---|
-| Isolation | Set `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_STATE_HOME` to `data/...`, and `OPENCODE_CONFIG` to `config/opencode.json` |
+| Isolation | Set `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_STATE_HOME` to `data/...`, `OPENCODE_CONFIG` to `config/opencode.json`, and run opencode with `--standalone` (private server: no machine-wide background service, no fixed service port) |
 | Fast startup | Set `OPENCODE_DISABLE_MODELS_FETCH=1` (skips the blocking 10–30 s `models.dev` fetch) |
 | Temp | Isolated per-run tmp (`TMP/TEMP/TMPDIR` point inside it, deleted on exit). Naming differs per launcher: `run-HHMMSScc-RAND` (cmd, locale-sanitized), `run-yyyyMMdd-HHmmss-PID-rand` (ps1), `mktemp run-YYYYMMDD-HHMMSS-PID-XXX` (sh); the exe needs no sub-level (its root is already per-run) |
 | Crash leftovers | Swept next run (exe + ps1 + sh: dead PID + exact stamp only, live never touched; cmd: age >7 days + own marker only, no PID check — >7-day live cmd sessions unsupported) |
@@ -221,7 +225,7 @@ See [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md) for details.
 - `scripts/setup.sh` → v1 `opencode-linux-x64.tar.gz` / `opencode-darwin-arm64.zip`, etc. (fails fast on unsupported OS/arch); v2 `cli-<os>-<arch>-<ver>.tgz` from npm, same fallback
 - If `bin/` is empty the launchers **refuse to run** (fail-closed): reusing `opencode` from `PATH` requires explicit opt-in (`--from-path` — stripped anywhere by exe/cmd, first-arg-only by ps1/sh — or `OPENCODE_ALLOW_PATH_FALLBACK=1`), and the resolved path is always printed. The exe prefers a bundled binary and only then looks at PATH.
 
-For distribution: `pack-release.ps1` builds `opencode-portable-win-x64.zip`, `pack-release.sh` builds `opencode-portable-linux-macos.tar.gz`. Both secret-scan the content and never include `data/`, `bin/*` (except `.gitkeep`), `dist/` or local configs. The all-in-one exe itself (`dist/`) is never committed (~137 MiB / ~144 MB).
+For distribution: `pack-release.ps1` builds `opencode-portable-win-x64.zip`, `pack-release.sh` builds `opencode-portable-linux-macos.tar.gz`. Both secret-scan the content and never include `data/`, `bin/*` (except `.gitkeep`), `dist/` or local configs. The all-in-one exe itself (`dist/`) is never committed (~210 MB).
 
 </details>
 
@@ -233,7 +237,7 @@ For distribution: `pack-release.ps1` builds `opencode-portable-win-x64.zip`, `pa
 - **Downloaded files carry Mark-of-the-Web**: on other PCs Windows may block the `.ps1` launchers (execution policy) and SmartScreen may flag the unsigned exe. Verify the `.sha256` first, then use `opencode-portable.cmd`, or `Unblock-File`, after inspecting the content.
 - This wrapper isolates files, it does **not sandbox** opencode itself: an AI coding agent runs shell commands in your workspace — review what it does, as with any upstream install.
 - **Trust model**: the workspace is NOT a security boundary — use only folders you trust (no network shares, synced folders writable by others, or untrusted repos); anyone who can write the workspace can influence config, cache and extracted binaries. Same for `--from-path` / `OPENCODE_ALLOW_PATH_FALLBACK=1`: it bypasses the bundled-payload trust and runs whatever `opencode` is first in PATH — resolved path is always printed, hash it yourself if unsure.
-- **Updates**: opencode itself never auto-updates (`autoupdate: false`); each portable release pins its opencode version in `UPSTREAM_VERSION` at build time (`publish-fat` uses the file unless `-Version` overrides it, then embeds + hashes it). To get a new upstream, download the new portable release — or run `OpencodePortable.exe --check-update` / `--update [--yes]` to self-update the portable (checks our own GitHub releases, verifies `.sha256` fail-closed, stages `.new.exe` + detached replace; normal runs stay offline).
+- **Updates**: opencode never updates itself (`update: "disable"` in the config template), but the launcher keeps it current: before the folder picker it asks npm for the latest `2.x` and, if newer than the cached/embedded one, downloads and verifies it (SHA-512 npm integrity) into host TEMP. Offline or on failure it starts with the newest available. `OPENCODE_PORTABLE_PAYLOAD_UPDATE=0` disables the check. Each portable release still pins its embedded payload in `UPSTREAM_VERSION` at build time (`publish-fat` uses the file unless `-Version` overrides it, then embeds + hashes it). The portable exe itself self-updates from our own GitHub releases: by default it checks at most once a day in the background while opencode runs, verifies the release `.sha256` fail-closed, stages `.new.exe` and swaps it after exit (`OPENCODE_PORTABLE_AUTO_UPDATE=0` disables the background check). The explicit `--check-update` / `--update [--yes]` paths use the same trust gate. A check that fails offline is silent and retried on a later launch.
 - **CI**: every push/PR builds on Windows and runs the self-test suite (status badge above; tags run an extra full-payload `fat` job).
 - **No Windows Error Reporting (launcher + picker only)**: the exe silences WER for its own crashes (including supervised picker-child AVs) so nothing lands in `ReportArchive`; a native crash of the `opencode` payload itself still reports to WER (separate image, default error mode) — `--clean-host` does not cover those. Diagnostics stay in our own `crash-*.log` (`<root>/state/` normally, `%TEMP%\opencode-portable-crash-*/` only if crashing before any workspace is known, swept after 7 days; last 5 kept, identity scrubbed: profile/TEMP paths, username, domain, hostname). `--clean-host` removes our host-side traces (old WER archives, watchdog telemetry leftovers, TEMP crash dir) — pre-existing archives may need admin.
 - **Cleanup scope**: this removes application-created files and known runtime artifacts (verifiable with the checklist below). It is **not** forensic anti-tracking: OS/security telemetry outside our control (Prefetch, Amcache/Shimcache, BAM, JumpLists/Recent, Defender/SmartScreen telemetry, USN Journal, pagefile/hiberfil, shell history, console scrollback, antivirus logs) cannot be removed by any portable app. Prefer `--workspace <dir>` over drag-and-drop (typed paths persist in PSReadLine history and scrollback).
@@ -253,13 +257,14 @@ For distribution: `pack-release.ps1` builds `opencode-portable-win-x64.zip`, `pa
 | `--watch <pid> <ticks> <dir>` | Watchdog mode (spawned automatically, orphan hop) |
 | `--watch-hop <pid> <ticks> <dir>` | Internal hop: spawns the detached `--watch` grandchild and exits (do not call directly) |
 | `--clean <dir>` | Sweep stale roots without launching; errors on missing dir |
-| `--clean-host` | Remove own host traces (WER archives, watchdog telemetry, TEMP crash/update dirs); always exit 0. Never touches the opt-in `auth/` dir — use `--forget-auth` |
+| `--clean-host` | Remove own host traces (WER archives, watchdog telemetry, TEMP crash/update dirs and the auto-update throttle file); always exit 0. Never touches the opt-in `auth/` dir — use `--forget-auth` |
 | `--persist-auth` | Keep Zen login across runs in `<exe-dir>/auth/` (also `OPENCODE_PORTABLE_PERSIST_AUTH=1`); only `auth.json` survives, everything else is still wiped |
 | `--forget-auth` | Delete the persistent `auth/` dir (explicit logout); exit 0 |
-| `--check-update` | Check our own GitHub releases for a newer portable; explicit network, else offline |
+| `--check-update` | Check our own GitHub releases for a newer portable right now (does not wait for the daily background check) |
 | `--update [--yes]` | Download + `.sha256`-verify + stage new portable (`.new.exe` + detached replace); prompts unless `--yes` |
+| `OPENCODE_PORTABLE_AUTO_UPDATE=0` | Env var: disable the once-a-day background self-update (also `false`/`off`/`no`) |
 | `--self-test` | Non-UI COM smoke test only (instantiate + options + WER-silenced check, never `Show` — needs no human click) |
-| `--test-fallback`, `--test-close`, `--test-robust-delete`, `--test-watchdog`, `--test-watchdog-proc`, `--test-watchdog-copy`, `--test-watchdog-hop`, `--test-detached`, `--test-junction`, `--test-midrun-delete`, `--test-race`, `--test-longpath`, `--test-update-parse`, `--test-update-verify`, `--test-update-replace` | Built-in self-tests, gated behind `OPENCODE_ENABLE_TESTFLAGS=1` (see source) |
+| `--test-fallback`, `--test-close`, `--test-robust-delete`, `--test-watchdog`, `--test-watchdog-proc`, `--test-watchdog-copy`, `--test-watchdog-hop`, `--test-detached`, `--test-junction`, `--test-midrun-delete`, `--test-race`, `--test-longpath`, `--test-update-parse`, `--test-update-verify`, `--test-update-replace`, `--test-payload-compare`, `--test-payload-fetch <x.y.z>` | Built-in self-tests, gated behind `OPENCODE_ENABLE_TESTFLAGS=1` (see source) |
 | `--report-console <file>` | Detachment probe, gated like the test flags above |
 | `--has-payload` | Report embedded payload info; exit 0 iff present (used by publish-fat) |
 | `--` | Everything after is forwarded to opencode verbatim, even launcher-like flags |
@@ -271,7 +276,7 @@ Exit codes: `0` = ok / picker cancelled / `--clean-host` done / `--has-payload` 
 <details>
 <summary><b>Config</b></summary>
 
-Scripts flow: edit `config/opencode.json` (defaults: `autoupdate: false`, `share: "disabled"` — sensible for a portable install). The template lives in `config/opencode.example.json`; delete your local `opencode.json` to reset to defaults.
+Scripts flow: edit `config/opencode.json` (defaults: `update: "disable"`, `share: "disabled"` — sensible for a portable install). The template lives in `config/opencode.example.json`; delete your local `opencode.json` to reset to defaults.
 
 Exe flow: the config is **ephemeral per run** (`<root>/config/opencode.json`, from the template next to the exe or the embedded default) and deleted on exit with everything else.
 

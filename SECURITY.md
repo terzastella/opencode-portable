@@ -8,7 +8,7 @@ updates — download the newest `OpencodePortable.exe` from
 
 | Version | Supported |
 |---|---|
-| latest (`v1.4.4`) | ✅ |
+| latest (`v1.5.0`) | ✅ |
 | older | ❌ |
 
 ## Scope — what this project is (and is not)
@@ -27,11 +27,19 @@ updates — download the newest `OpencodePortable.exe` from
   profile. Exit code stays 0 with a skipped count — read the output.
   It never touches the opt-in `<exe>/auth/` dir: credentials are never
   deleted silently, use `--forget-auth` for explicit logout.
-- Self-updater: explicit `--check-update` / `--update` only; normal runs
-  never use the network. Updates check our own portable releases over HTTPS,
-  verify the release `.sha256` fail-closed (missing/mismatch aborts), never
-  send tokens in argv, stage `.new.exe` for a detached replace (the running
-  exe is locked on Windows). Review the output before restarting.
+- Payload updater: before the folder picker, the launcher asks npm for the
+  latest `2.x` opencode and, if newer, downloads the tgz into host TEMP,
+  verifies the npm SHA-512 `dist.integrity` and smoke-tests `--version`
+  (`OPENCODE_PORTABLE_PAYLOAD_UPDATE=0` skips it). Future versions have no
+  committed pin: trust is TLS + npm integrity, weaker than the embedded pin.
+- Self-updater: by default one background check per day while opencode runs
+  (a small host-TEMP throttle file; `OPENCODE_PORTABLE_AUTO_UPDATE=0` and
+  `OPENCODE_PORTABLE_PAYLOAD_UPDATE=0` restore a fully offline launcher), plus
+  explicit `--check-update` / `--update`.
+  Updates check our own portable releases over HTTPS, verify the release
+  `.sha256` fail-closed (missing/mismatch aborts), never send tokens in argv,
+  stage a verified `.new.exe` for a detached replace (the running exe is
+  locked on Windows). Review the output before restarting.
 - Persistent auth (`--persist-auth`) is bearer tokens at rest next to the exe:
   BitLocker-encrypt portable drives; a lost stick means lost credentials until
   you revoke the key from `opencode.ai/console`. `--forget-auth` wipes it.
@@ -74,7 +82,8 @@ updates — download the newest `OpencodePortable.exe` from
 |---|---|
 | Microsoft Windows 10/11 OS itself | Workspace contents (treat as untrusted input) |
 | Upstream GitHub releases over HTTPS + committed hash pin (`UPSTREAM_VERSION.sha256`, setup.* fail closed; v1 upstream publishes no checksums of its own; v2 npm tgz adds registry `integrity` plus our pin) | Binaries found in PATH (fail-closed, explicit opt-in) |
-| Portable releases over HTTPS + release `.sha256` for self-update (`--update` only; normal runs offline) | Silent auto-update (there is none: explicit flags only) |
+| Portable releases over HTTPS + release `.sha256` for self-update (daily background check, opt-out via env; explicit flags share the gate) | Unverified/unsigned updates (`.sha256` mismatch or missing aborts) |
+| npm registry over HTTPS + `dist.integrity` (SHA-512) for the runtime payload update, adopted only after a `--version` smoke test | Any non-2.x major (ignored), or a download that fails integrity/smoke test (discarded; cache/embedded used) |
 | The user running it (their machine, their choice) | Other local users/processes (single-user oriented) |
 
 ## Verifying a download

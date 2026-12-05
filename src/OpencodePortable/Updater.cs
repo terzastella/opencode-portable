@@ -86,18 +86,18 @@ internal static class Updater
 
     internal sealed record ReleaseInfo(string Tag, string ExeUrl, string HashUrl);
 
-    internal static async Task<ReleaseInfo?> FetchLatestAsync()
+    internal static async Task<ReleaseInfo?> FetchLatestAsync(CancellationToken ct = default)
     {
         for (int i = 1; i <= 3; i++)
         {
             try
             {
                 using var c = MakeClient();
-                using var resp = await c.GetAsync(ApiLatest);
+                using var resp = await c.GetAsync(ApiLatest, ct);
                 if (!resp.IsSuccessStatusCode)
                 {
                     if (i == 3) return null;
-                    await Task.Delay(2000 * i);
+                    await Task.Delay(2000 * i, ct);
                     continue;
                 }
                 string body = await resp.Content.ReadAsStringAsync();
@@ -119,8 +119,8 @@ internal static class Updater
             }
             catch
             {
-                if (i == 3) return null;
-                await Task.Delay(2000 * i);
+                if (ct.IsCancellationRequested || i == 3) return null;
+                try { await Task.Delay(2000 * i, ct); } catch { return null; }
             }
         }
         return null;
@@ -193,41 +193,8 @@ internal static class Updater
         try
         {
             Directory.CreateDirectory(tmpRoot);
-            string tmpExe = Path.Combine(tmpRoot, "OpencodePortable.exe");
-            string tmpHash = Path.Combine(tmpRoot, "OpencodePortable.exe.sha256");
-            Console.WriteLine("[update] download in corso...");
-            if (!DownloadFile(rel.ExeUrl, tmpExe))
-            {
-                Console.Error.WriteLine("[update] ERRORE: download exe fallito.");
-                return 1;
-            }
-            string expected = "";
-            if (!string.IsNullOrEmpty(rel.HashUrl))
-            {
-                if (!DownloadFile(rel.HashUrl, tmpHash))
-                {
-                    Console.Error.WriteLine("[update] ERRORE: download .sha256 fallito, annullo (fail-closed).");
-                    return 1;
-                }
-                try { expected = (File.ReadAllText(tmpHash) ?? "").Trim().ToLowerInvariant(); }
-                catch { expected = ""; }
-            }
-            else
-            {
-                Console.Error.WriteLine("[update] ERRORE: asset .sha256 mancante nella release, annullo (fail-closed).");
-                return 1;
-            }
-            if (!VerifyFileHash(tmpExe, expected, out _))
-            {
-                Console.Error.WriteLine("[update] ERRORE: hash non corrispondente o non verificabile, annullo (possibile manomissione).");
-                return 1;
-            }
-            var fi = new FileInfo(tmpExe);
-            if (fi.Length < 5L * 1024 * 1024)
-            {
-                Console.Error.WriteLine("[update] ERRORE: exe scaricato sospettosamente piccolo, annullo.");
-                return 1;
-            }
+            string? tmpExe = DownloadAndVerify(rel, tmpRoot, Console.WriteLine, Console.Error.WriteLine);
+            if (tmpExe is null) return 1;
             Console.WriteLine("[update] hash verificato.");
             string staged = Path.Combine(dir, "OpencodePortable.new.exe");
             try
@@ -260,31 +227,75 @@ internal static class Updater
         }
     }
 
-    private static bool DownloadFile(string url, string dest)
+    /// <summary>
+    /// Downloads the release exe + its .sha256 into tmpRoot and verifies both
+    /// fail-closed (+ size floor). Shared by --update and the background
+    /// auto-updater so both paths use the exact same trust gate.
+    /// Returns the verified temp exe path, or null after reporting why.
+    /// </summary>
+    internal static string? DownloadAndVerify(ReleaseInfo rel, string tmpRoot,
+        Action<string> info, Action<string> error, CancellationToken ct = default)
+    {
+        string tmpExe = Path.Combine(tmpRoot, "OpencodePortable.exe");
+        string tmpHash = Path.Combine(tmpRoot, "OpencodePortable.exe.sha256");
+        info("download in corso...");
+        if (!DownloadFile(rel.ExeUrl, tmpExe, ct))
+        {
+            error("ERRORE: download exe fallito.");
+            return null;
+        }
+        if (string.IsNullOrEmpty(rel.HashUrl))
+        {
+            error("ERRORE: asset .sha256 mancante nella release, annullo (fail-closed).");
+            return null;
+        }
+        if (!DownloadFile(rel.HashUrl, tmpHash, ct))
+        {
+            error("ERRORE: download .sha256 fallito, annullo (fail-closed).");
+            return null;
+        }
+        string expected;
+        try { expected = (File.ReadAllText(tmpHash) ?? "").Trim().ToLowerInvariant(); }
+        catch { expected = ""; }
+        if (!VerifyFileHash(tmpExe, expected, out _))
+        {
+            error("ERRORE: hash non corrispondente o non verificabile, annullo (possibile manomissione).");
+            return null;
+        }
+        if (new FileInfo(tmpExe).Length < 5L * 1024 * 1024)
+        {
+            error("ERRORE: exe scaricato sospettosamente piccolo, annullo.");
+            return null;
+        }
+        return tmpExe;
+    }
+
+    private static bool DownloadFile(string url, string dest, CancellationToken ct = default)
     {
         for (int i = 1; i <= 3; i++)
         {
             try
             {
+                ct.ThrowIfCancellationRequested();
                 // Unauthenticated on purpose (see MakeClient): release-asset
                 // URLs redirect to CDN hosts and the token must not follow.
                 using var c = MakeClient(withAuth: false);
-                using var resp = c.GetAsync(url).GetAwaiter().GetResult();
+                using var resp = c.GetAsync(url, ct).GetAwaiter().GetResult();
                 if (!resp.IsSuccessStatusCode)
                 {
                     if (i == 3) return false;
-                    Task.Delay(2000 * i).Wait();
+                    Task.Delay(2000 * i, ct).Wait();
                     continue;
                 }
                 using var fs = File.Create(dest);
-                resp.Content.CopyToAsync(fs).GetAwaiter().GetResult();
+                resp.Content.CopyToAsync(fs, ct).GetAwaiter().GetResult();
                 return true;
             }
             catch
             {
                 try { if (File.Exists(dest)) File.Delete(dest); } catch { }
-                if (i == 3) return false;
-                Task.Delay(2000 * i).Wait();
+                if (ct.IsCancellationRequested || i == 3) return false;
+                try { Task.Delay(2000 * i, ct).Wait(); } catch { return false; }
             }
         }
         return false;
@@ -449,6 +460,16 @@ internal static class Updater
                         PortableRun.RobustDelete(d, 3000);
                         if (!Directory.Exists(d)) removed++;
                     }
+                }
+                catch { }
+            }
+            // Auto-update throttle cache (AutoUpdate): one small file, dropped
+            // once stale so a machine that stops using the portable keeps none.
+            foreach (string f in Directory.GetFiles(tmp, AutoUpdate.CacheFileNamePattern))
+            {
+                try
+                {
+                    if (File.GetLastWriteTime(f) < cutoff) File.Delete(f);
                 }
                 catch { }
             }

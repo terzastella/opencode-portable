@@ -41,19 +41,29 @@ except opt-in `--persist-auth` (an `auth/` dir) and `--update` (a staged
    defeated via process start-time matching; host TEMP telemetry
    (`opencode-portable-watchdog-<pid>.log`) is removed on success. Killing the
    copy too (or power loss) falls back to the next-run sweeper and `--clean`.
-4. **First run** — the opencode binary embedded at BUILD time is extracted to
-   `<stamp-root>/bin/opencode.exe` (fresh every run, ~172 MB — re-extraction
-   cost per launch; staged via the workspace tmp, never host TEMP). No network
-   at runtime, ever. Without an embedded payload the exe errors out explicitly
-   instead of downloading. A dev run (`dotnet run`) falls back to
-   `BaseDirectory`-relative `bin/opencode.exe` when no payload is embedded.
-5. **Isolated run** — XDG redirect into the per-run root
+4. **Payload check** — before the folder picker, `PayloadUpdate.EnsureLatest`
+   asks npm for the latest upstream opencode; if newer than the embedded/cached
+   one it downloads the tgz, verifies the npm SHA-512 integrity, smoke-tests the
+   binary and caches it in host TEMP (see § Payload updater). Offline or on
+   failure it proceeds with the newest available. `OPENCODE_PORTABLE_PAYLOAD_UPDATE=0`
+   skips the network entirely.
+5. **First run** — with no newer cached binary, the opencode payload embedded at
+   BUILD time is extracted to `<stamp-root>/bin/opencode.exe` (fresh every run,
+   ~260 MB — re-extraction cost per launch; staged via the workspace tmp, never
+   host TEMP). Without an embedded payload the exe errors out explicitly instead
+   of downloading. A dev run (`dotnet run`) falls back to `BaseDirectory`-relative
+   `bin/opencode.exe` when no payload is embedded.
+6. **Isolated run** — XDG redirect into the per-run root
    (`XDG_*` → `<root>/{config,data,cache,state}`, `OPENCODE_CONFIG` →
    `<root>/config/opencode.json`, `TMP/TEMP/TMPDIR` → `<root>/tmp` directly —
    no extra `run-*` level, the root itself is per-run), `CWD=workspace`, child
    env via `ProcessStartInfo` (no shell pollution), `OPENCODE_DISABLE_MODELS_FETCH=1`
-   (skips the blocking 10–30 s `models.dev` fetch), fail-closed PATH (opt-in
-   via `--from-path` anywhere pre-`--` or `OPENCODE_ALLOW_PATH_FALLBACK=1`;
+   (skips the blocking 10–30 s `models.dev` fetch), `--standalone` (private
+   server: opencode v2 would otherwise start a machine-wide background service
+   on a fixed port — outside the root and colliding with other installs; injected
+   only for the TUI, `run` and `models`, since other subcommands like `upgrade`
+   or `auth` reject the flag; never when `--server` is given), fail-closed PATH
+   (opt-in via `--from-path` anywhere pre-`--` or `OPENCODE_ALLOW_PATH_FALLBACK=1`;
    bundled binary preferred, PATH only if nothing found), exit code propagation.
 
 ## B. Scripts (opencode-portable.cmd/.ps1/.sh)
@@ -78,19 +88,57 @@ Config, data, cache and logs stay inside `./data` next to the scripts.
 - `scripts/publish-fat.ps1` → uses the pinned version from `UPSTREAM_VERSION` (explicit `-Version/-Arch` win, RID matched), downloads v1 zip or v2 tgz (v2 re-zipped as `opencode.zip` so the runtime stays zip-only), embeds the zip, publishes the all-in-one exe into `dist/` (never committed), verifies via `--has-payload`
 - `scripts/pack-release.ps1` → `opencode-portable-win-x64.zip`; `scripts/pack-release.sh` → `opencode-portable-linux-macos.tar.gz`. Both secret-scan and never include `data/`, `bin/*`, `dist/` or local configs.
 
-## Self-updater (portable, explicit, best-effort cleanup)
+## Payload updater (upstream opencode, before the picker)
 
-Normal runs never touch the network (offline-first). Only `--check-update`
-and `--update [--yes]` do:
+Single-file distribution: nothing is written next to the exe. At startup, after
+flag handling and **before the folder picker**, `PayloadUpdate.EnsureLatest`:
+
+- asks `opencode.ai/update/api/latest/cli/npm` for the latest version (6 s
+  timeout). A failed check is not retried for 1 hour, so offline launches do not
+  wait on the network every time.
+- if it is newer than both the embedded payload and the TEMP cache, downloads
+  the npm tgz (`@opencode/cli-windows-x64`), verifies `dist.integrity` (SHA-512)
+  from the same metadata, extracts `opencode.exe`, runs it with `--version` and
+  only then adopts it.
+- caches `%TEMP%\opencode-portable-payload\opencode-<ver>.exe` + `.sha256`
+  (hash re-checked on every use) and keeps the two newest versions.
+- adopts only the same major (2.x): a 3.x CLI may change flags the launcher
+  relies on, so it waits for a launcher release.
+- offline or on failure starts with the newest available (cache, else embedded)
+  with a warning. `OPENCODE_PORTABLE_PAYLOAD_UPDATE=0` skips the network.
+- `--clean-host` removes the cache; `--test-payload-compare` and
+  `--test-payload-fetch <x.y.z>` are the manual tests (test flags need
+  `OPENCODE_ENABLE_TESTFLAGS=1`).
+
+Trust: future versions cannot be pre-pinned, so the gate is TLS + npm's SHA-512
+integrity for that exact version + the `--version` smoke test. The committed
+`UPSTREAM_VERSION.sha256` pin still covers the embedded payload at build time.
+
+## Self-updater (portable, background + explicit, best-effort cleanup)
+
+A normal run checks our releases **at most once a day**, in the background
+while opencode is open (`AutoUpdate.cs`): startup is not blocked, an offline
+or rate-limited check fails silently and is retried on a later launch. The
+throttle is a small host-TEMP cache file holding the last check time, the tag
+and its public asset URLs; `--clean-host` removes it and it is swept after 7
+days. `OPENCODE_PORTABLE_AUTO_UPDATE=0` (also `false`/`off`/`no`) turns the
+background check off. `OPENCODE_PORTABLE_PAYLOAD_UPDATE=0` disables the
+startup payload check too: with both set the launcher is fully offline.
+`--check-update` and `--update [--yes]` run the same check on demand.
 
 - `GET api.github.com/repos/terzastella/opencode-portable/releases/latest`
   (retry/timeout like the scripts, `GITHUB_TOKEN` header in-process only),
   compare tag against the assembly version (`csproj <Version>`).
-- `--update` downloads `OpencodePortable.exe` + `OpencodePortable.exe.sha256`
-  from the SAME release into a unique host-TEMP dir, verifies sha256
-  fail-closed (+ size floor), stages `OpencodePortable.new.exe` next to the
-  current exe, then spawns a detached system powershell helper that moves it
-  over after exit (a running Windows exe is locked).
+- `--update` and the auto-updater share `Updater.DownloadAndVerify`: download
+  `OpencodePortable.exe` + `OpencodePortable.exe.sha256` from the SAME release
+  into a unique host-TEMP dir, verify sha256 fail-closed (+ size floor).
+- Both paths stage `OpencodePortable.new.exe` next to the exe (the
+  auto-updater does it as soon as the download is verified; the copy goes
+  through a `.part` file, so an interrupted copy cannot leave a truncated exe
+  — a stray `.part` is deleted at the next launch). At exit the launcher
+  spawns a detached system powershell helper that moves it over (a running
+  Windows exe is locked). Because staging precedes the exit, even an abrupt
+  window close leaves the verified update for the next launch.
 - Temp is deleted via `RobustDelete`; leftovers are reported and swept next
   run / via `--clean-host` (which now covers `opencode-portable-update-*`).
 - The helper spawn only proves the mover started, not that the swap landed:
@@ -100,14 +148,15 @@ and `--update [--yes]` do:
 
 ## Auth note
 
-Free models currently work with **no login** (verified Oct 2026 against the
-1.19.0 payload: fresh root, no `auth.json` anywhere, no key in env). But
+Free models currently work with **no login** (verified Dec 2026 against the
+2.4.3 payload: fresh root, no `auth.json` anywhere, no key in env; a `run`
+against a free model returned normally). But
 upstream gated them server-side before (`FreeTierError`, Sep 2026, hit even
 official builds) and may do it again — so a one-time-login backup is built
 in, not bolted on:
 
 - `opencode auth login` (browser/OAuth) writes `$XDG_DATA_HOME/opencode/auth.json`
-  (verified in the 1.19.0 binary; fallback `~/.opencode/auth.json`, covered by
+  (resolved from `$XDG_DATA_HOME` like the rest of the v2 state; fallback `~/.opencode/auth.json`, covered by
   the host guard). Scripts persist it automatically (`data/` survives runs).
   The exe wipes it with the root **unless** `--persist-auth` (or
   `OPENCODE_PORTABLE_PERSIST_AUTH=1`): then `<exe-dir>/auth/auth.json` is

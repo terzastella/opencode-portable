@@ -218,6 +218,7 @@ try {
   }
   # Pin the hash: the launcher verifies it before every extraction (supply-chain
   # pinning without freezing the version - publish-fat resolves latest at build).
+  $Version | Set-Content -LiteralPath (Join-Path $PayloadDir 'opencode.version') -NoNewline
   $PayloadHash = Join-Path $PayloadDir 'opencode.zip.sha256'
   $zipHashRecord = (Get-FileHash -LiteralPath $PayloadZip -Algorithm SHA256).Hash.ToLowerInvariant()
   $zipHashRecord | Set-Content -LiteralPath $PayloadHash -NoNewline

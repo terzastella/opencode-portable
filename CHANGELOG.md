@@ -2,7 +2,37 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) (essentials only).
 
-## [Unreleased]
+## [v1.5.0] - 2026-12-05
+
+- Upstream bump: opencode `1.19.0` → `2.4.5` (v2 ships only as npm tgz
+  `@opencode/cli-windows-x64`, re-zipped as the embedded payload; the tracked
+  pin is the tgz SHA-256, `UPSTREAM_VERSION.sha256` regenerated).
+- Payload auto-update, before the folder picker: the launcher asks npm for the
+  latest `2.x`, and when newer than the embedded/cached binary downloads the
+  tgz, verifies the npm SHA-512 `dist.integrity`, smoke-tests `--version` and
+  caches it in host TEMP (single-file distribution, nothing next to the exe).
+  Offline/failure falls back to the newest available with a warning; a failed
+  check is not retried for 1 hour. Opt-out `OPENCODE_PORTABLE_PAYLOAD_UPDATE=0`;
+  `--clean-host` removes the cache. Only the same major is adopted.
+- v2 config schema: the template/embedded default now uses `"update":
+  "disable"` (`autoupdate` is deprecated upstream); `share: "disabled"` unchanged.
+- Portable launcher passes `--standalone` so opencode runs a private server
+  instead of its default machine-wide background service (fixed port, state
+  outside the per-run root, collides with another install). Injected only for
+  the TUI, `run` and `models`: other subcommands (`upgrade`, `auth`, ...) reject
+  the flag.
+- Background auto-update (opt-out `OPENCODE_PORTABLE_AUTO_UPDATE=0`): once a
+  day, while opencode runs, the launcher checks our GitHub releases and
+  downloads the new portable with the same `.sha256` fail-closed gate as
+  `--update`. The verified exe is staged as `.new.exe` (via a `.part` file,
+  so an interrupted copy is never applied) and swapped after exit; staging
+  also survives an abrupt window close. Offline or rate-limited checks fail
+  silently and retry later. Throttle cache is one file in host TEMP, removed
+  by `--clean-host` and swept after 7 days.
+- `--update` and the auto-updater now share one download+verify routine.
+- Normal runs may touch the network for the daily self-update check and the
+  startup payload check; this updates the previous "normal runs stay offline"
+  promise (both env opt-outs restore it).
 
 ## [v1.4.4] - 2026-10-16
 

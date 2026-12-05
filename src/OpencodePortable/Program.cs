@@ -327,6 +327,13 @@ internal static class Program
             ? baseDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
             : baseDir;
 
+        // A `.part` is an interrupted auto-update copy: never valid, drop it.
+        try
+        {
+            string part = Path.Combine(root, Updater.StagedNewExeName + ".part");
+            if (File.Exists(part)) File.Delete(part);
+        }
+        catch { }
         // A leftover staged `.new.exe` proves a previous post-exit replace
         // never landed: report now, retry on normal exit (see below).
         string? pendingUpdate = Updater.StaleNewExe(root);
@@ -494,6 +501,14 @@ internal static class Program
                     return 1;
                 }
                 Console.WriteLine($"[opencode-portable] payload OK: {resName} ({res.Length} bytes)");
+                using (Stream? vs = Assembly.GetExecutingAssembly().GetManifestResourceStream("OpencodePortable.payload.opencode.version"))
+                {
+                    if (vs is not null)
+                    {
+                        using var vr = new StreamReader(vs);
+                        Console.WriteLine("[opencode-portable] payload upstream version: " + (vr.ReadToEnd() ?? "").Trim());
+                    }
+                }
                 return 0;
             }
             if (args[i] == "--check-update")
@@ -526,6 +541,17 @@ internal static class Program
             {
                 if (!TestsEnabled()) return 1;
                 return TestSweepGrace();
+            }
+            if (args[i] == "--test-payload-compare")
+            {
+                if (!TestsEnabled()) return 1;
+                return PayloadUpdate.TestCompare();
+            }
+            if (args[i] == "--test-payload-fetch")
+            {
+                if (!TestsEnabled()) return 1;
+                if (i + 1 >= args.Length) { Console.Error.WriteLine("[test-payload-fetch] serve una versione x.y.z"); return 1; }
+                return PayloadUpdate.TestFetch(args[++i]);
             }
             if (args[i] == "--test-auth-roundtrip")
             {
@@ -589,6 +615,22 @@ internal static class Program
             }
             fwd.Add(args[i]);
         }
+
+        // opencode v2 defaults to ONE machine-wide background service on a fixed
+        // port: it collides with any other install ("port 28894 already in use")
+        // and keeps its state outside our per-run root. Force the private server
+        // for the commands that actually start/attach a server; other subcommands
+        // (upgrade, auth, service, ...) reject the flag ("Unrecognized flag").
+        if (!fwd.Contains("--standalone")
+            && !fwd.Contains("--server")
+            && !fwd.Exists(a => a.StartsWith("--server=", StringComparison.Ordinal))
+            && NeedsPrivateServer(fwd))
+            fwd.Insert(0, "--standalone");
+
+        // Payload auto-update: before the folder picker, make the newest upstream
+        // opencode available (cache in host TEMP; fail-open to embedded payload).
+        // `--from-path` means the user chose their own binary: leave it alone.
+        string? cachedPayload = allowPath ? null : PayloadUpdate.EnsureLatest();
 
         // An empty workspace must never fail open to the process CWD
         // (GetFullPath("") returns CWD, which would scatter the root there).
@@ -706,7 +748,7 @@ internal static class Program
             }
         }
 
-        string? bin = allowPath ? FindBundled(root, data) : EnsureBinary(root, data);
+        string? bin = allowPath ? FindBundled(root, data) : (cachedPayload ?? EnsureBinary(root, data));
         if (bin is null && !allowPath) { CleanupRoot(data); return 1; }
         string? resolved = ResolveBinary(root, bin, allowPath);
         if (resolved is null) { CleanupRoot(data); return 1; }
@@ -722,9 +764,23 @@ internal static class Program
             Console.Error.WriteLine("[opencode-portable] auth persistente attiva: il login sopravvive ai run (--forget-auth per rimuoverla).");
         }
 
-        int code = PortableRun.Execute(data, cfg, workFull, resolved, fwd, authDir);
+        // Background auto-update (hybrid, opt-out): started only here, after
+        // every explicit flag/test/error path has returned, so startup stays
+        // offline until a real run. The verified swap happens at exit.
+        var autoUpdate = AutoUpdate.Begin();
+        bool updateMoverStarted = false;
+        int code;
+        try
+        {
+            code = PortableRun.Execute(data, cfg, workFull, resolved, fwd, authDir);
+        }
+        finally
+        {
+            updateMoverStarted = AutoUpdate.Finish(autoUpdate);
+        }
         // Second chance for a stale update (idempotent mover, see Updater).
-        if (pendingUpdate is not null)
+        // Skipped when the auto-updater just handled the same staged file.
+        if (pendingUpdate is not null && !updateMoverStarted)
         {
             string? selfExe = Environment.ProcessPath;
             if (!string.IsNullOrEmpty(selfExe))
@@ -732,6 +788,33 @@ internal static class Program
         }
         return code;
     }
+
+    /// <summary>
+    /// True when the forwarded args start a server or the TUI: the default
+    /// command (no subcommand, or a bare directory argument) plus `run` and
+    /// `models` (both verified to accept `--standalone`). Every other known
+    /// subcommand defines its own flags and rejects the injected one.
+    /// </summary>
+    private static bool NeedsPrivateServer(List<string> args)
+    {
+        string? first = null;
+        foreach (string a in args)
+        {
+            if (a.StartsWith("-", StringComparison.Ordinal)) continue;
+            first = a;
+            break;
+        }
+        if (first is null) return true; // TUI, no subcommand
+        if (first is "run" or "models") return true;
+        return !KnownSubcommands.Contains(first); // bare path -> TUI
+    }
+
+    private static readonly HashSet<string> KnownSubcommands = new(StringComparer.Ordinal)
+    {
+        "upgrade", "update", "uninstall", "acp", "api", "debug", "auth", "mcp",
+        "plugin", "models", "stats", "mini", "run", "session", "service",
+        "reload", "machine", "pair", "serve",
+    };
 
     /// <summary>
     /// Removes a just-created per-run root on early-error paths (missing
@@ -893,6 +976,10 @@ internal static class Program
         {
             foreach (string f in Directory.GetFiles(tmp, "opencode-portable-watchdog-*.log"))
                 candidates.Add(f);
+            foreach (string f in Directory.GetFiles(tmp, AutoUpdate.CacheFileNamePattern))
+                candidates.Add(f);
+            string payloadCache = PayloadUpdate.CacheDir;
+            if (Directory.Exists(payloadCache)) candidates.Add(payloadCache);
         }
         catch { skipped++; }
         try
@@ -955,7 +1042,7 @@ internal static class Program
 
     /// <summary>Default config when no template file ships next to the exe.</summary>
     private const string DefaultConfig =
-        "{\n  \"$schema\": \"https://opencode.ai/config.json\",\n  \"autoupdate\": false,\n  \"share\": \"disabled\"\n}\n";
+        "{\n  \"$schema\": \"https://opencode.ai/config.json\",\n  \"update\": \"disable\",\n  \"share\": \"disabled\"\n}\n";
 
     /// <summary>
     /// Bundled binary lookup with a pre-spawn sanity gate: the file must open
@@ -993,7 +1080,7 @@ internal static class Program
         if (res is null)
         {
             Console.Error.WriteLine("[opencode-portable] ERRORE: payload opencode non incorporato in questo exe.");
-            Console.Error.WriteLine("[opencode-portable] Ricompila con scripts\\publish-fat.ps1 (i download a runtime sono disabilitati).");
+            Console.Error.WriteLine("[opencode-portable] Ricompila con scripts\\publish-fat.ps1.");
             return null;
         }
         if (res.Length <= 0 || res.Length > 500L * 1024 * 1024)
