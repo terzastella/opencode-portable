@@ -93,4 +93,6 @@ if ((Get-FileHash OpencodePortable.exe -Algorithm SHA256).Hash.ToLower() -ne (Ge
 ```
 
 The `.sha256` is published next to the `.exe` in every release. This proves the
-download is intact — not authorship (no Authenticode signature yet).
+download is intact — not authorship (no Authenticode signature yet). Release
+assets are built and published by GitHub Actions from the tagged commit, so
+integrity is CI-attested; authorship still rests on the repository account.

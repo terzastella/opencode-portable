@@ -89,6 +89,22 @@ Config, data, cache and logs stay inside `./data` next to the scripts.
 - `scripts/pack-release.ps1` → `opencode-portable-win-x64.zip`; `scripts/pack-release.sh` → `opencode-portable-linux-macos.tar.gz`. Both secret-scan and never include `data/`, `bin/*`, `dist/` or local configs.
 - CI (`.github/workflows/build.yml`): a tag push `v*` runs `build-fat` (publish-fat + payload assert + smoke run) and then creates the GitHub release from `dist/` with `gh release create` (assets `OpencodePortable.exe`, `.sha256`, `.cdx.json`, `--latest`). Re-runs are idempotent (an existing release is left untouched).
 
+## Releasing
+
+Maintainer flow for a new launcher version:
+
+1. Bump `<Version>` in `src/OpencodePortable/OpencodePortable.csproj`, update
+   `UPSTREAM_VERSION` (plus its pin line in `UPSTREAM_VERSION.sha256`) and add
+   the CHANGELOG entry.
+2. Commit and push `main`.
+3. `git tag vX.Y.Z && git push origin vX.Y.Z` - the tag **must** point at a
+   commit that already contains the release step, or the run builds without
+   publishing.
+4. CI builds `dist/`, smoke-tests it and publishes the release automatically
+   (see Binaries policy). Verify the asset digest against the `.sha256`.
+
+Never force-push a release tag: the published assets are what users verify.
+
 ## Payload updater (upstream opencode, before the picker)
 
 Single-file distribution: nothing is written next to the exe. At startup, after

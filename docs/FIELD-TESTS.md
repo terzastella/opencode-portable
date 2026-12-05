@@ -55,6 +55,7 @@ Expected: only your files, only the exe, no processes.
 | 19 | No machine-wide service (v2) | With another opencode install/service already running (port 28894 busy), start a session | Starts normally: `--standalone` private server, no port error, no new listener left after quit |  | Checks the injected `--standalone`; `%LOCALAPPDATA%\opencode` must stay absent |
 | 20 | Payload auto-update | When npm has a newer 2.x than the embedded one: delete `%TEMP%\opencode-portable-payload`, run with network | Before the picker: `[payload] ... disponibile ...`, download progress, then `[payload] opencode <latest> pronto`; `--version` matches npm latest |  | Second run: no download. Offline: warning + embedded/cached version, no hang |
 | 21 | Payload update opt-out | `OPENCODE_PORTABLE_PAYLOAD_UPDATE=0`, run | No `[payload]` network check; starts with embedded/cached binary |  | Cache stays untouched |
+| 22 | Release automation | Push a `v*` tag on a commit containing the current workflow | CI green; release created by `github-actions[bot]` with `.exe`, `.sha256`, `.cdx.json`; asset digest matches `.sha256`; re-running the job leaves the release untouched |  | `contents: write` on `build-fat` only |
 
 ## Out of scope (do not test live)
 

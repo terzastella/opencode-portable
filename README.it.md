@@ -165,7 +165,7 @@ Al primo avvio `config/opencode.json` viene creato da `config/opencode.example.j
 │   └── install-shortcuts.ps1  # collegamento Desktop + Start Menu con icona
 ├── src/OpencodePortable/   # sorgenti C# dell'exe single-file
 ├── docs/HOW-IT-WORKS.md    # dettagli architettura (in inglese)
-├── .github/workflows/      # CI: smoke a ogni push, payload completo sui tag
+├── .github/workflows/      # CI: smoke a ogni push, payload completo e release sui tag
 ├── UPSTREAM_VERSION        # versione upstream pinnata
 ├── global.json             # SDK .NET pinnato
 ├── THIRD-PARTY-NOTICES.md  # componenti, versioni, licenze
@@ -259,6 +259,7 @@ Per distribuire: `pack-release.ps1` fa `opencode-portable-win-x64.zip`, `pack-re
 | `--check-update` | Controlla subito le nostre GitHub releases per un portable più nuovo (non aspetta il controllo giornaliero) |
 | `--update [--yes]` | Scarica + verifica `.sha256` + staging nuovo portable (`.new.exe` + replace staccato); chiede conferma salvo `--yes` |
 | `OPENCODE_PORTABLE_AUTO_UPDATE=0` | Variabile d'ambiente: disattiva l'auto-update giornaliero (anche `false`/`off`/`no`) |
+| `OPENCODE_PORTABLE_PAYLOAD_UPDATE=0` | Variabile d'ambiente: disattiva il check di aggiornamento payload upstream prima del picker (anche `false`/`off`/`no`) |
 | `--self-test` | Smoke test COM solo non-UI (istanzia + opzioni + check WER, mai `Show` — niente click umani) |
 | `--test-fallback`, `--test-close`, `--test-robust-delete`, `--test-watchdog`, `--test-watchdog-proc`, `--test-watchdog-copy`, `--test-watchdog-hop`, `--test-detached`, `--test-junction`, `--test-midrun-delete`, `--test-race`, `--test-longpath`, `--test-update-parse`, `--test-update-verify`, `--test-update-replace`, `--test-payload-compare`, `--test-payload-fetch <x.y.z>` | Self-test interni, attivi solo con `OPENCODE_ENABLE_TESTFLAGS=1` (vedi sorgenti) |
 | `--report-console <file>` | Sonda distacco, con gate come i test sopra |

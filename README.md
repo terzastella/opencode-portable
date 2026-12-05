@@ -168,7 +168,7 @@ On first run `config/opencode.json` is auto-created from `config/opencode.exampl
 │   └── install-shortcuts.ps1  # Desktop + Start Menu shortcuts with icon
 ├── src/OpencodePortable/   # C# source of the single-file exe
 ├── docs/HOW-IT-WORKS.md    # architecture details
-├── .github/workflows/      # CI: smoke on push/PR, full payload on tags
+├── .github/workflows/      # CI: smoke on push/PR, full payload + release on tags
 ├── UPSTREAM_VERSION        # pinned upstream opencode version
 ├── global.json             # pinned .NET SDK
 ├── THIRD-PARTY-NOTICES.md  # components, versions, licenses
@@ -263,6 +263,7 @@ For distribution: `pack-release.ps1` builds `opencode-portable-win-x64.zip`, `pa
 | `--check-update` | Check our own GitHub releases for a newer portable right now (does not wait for the daily background check) |
 | `--update [--yes]` | Download + `.sha256`-verify + stage new portable (`.new.exe` + detached replace); prompts unless `--yes` |
 | `OPENCODE_PORTABLE_AUTO_UPDATE=0` | Env var: disable the once-a-day background self-update (also `false`/`off`/`no`) |
+| `OPENCODE_PORTABLE_PAYLOAD_UPDATE=0` | Env var: disable the pre-picker upstream payload update check (also `false`/`off`/`no`) |
 | `--self-test` | Non-UI COM smoke test only (instantiate + options + WER-silenced check, never `Show` — needs no human click) |
 | `--test-fallback`, `--test-close`, `--test-robust-delete`, `--test-watchdog`, `--test-watchdog-proc`, `--test-watchdog-copy`, `--test-watchdog-hop`, `--test-detached`, `--test-junction`, `--test-midrun-delete`, `--test-race`, `--test-longpath`, `--test-update-parse`, `--test-update-verify`, `--test-update-replace`, `--test-payload-compare`, `--test-payload-fetch <x.y.z>` | Built-in self-tests, gated behind `OPENCODE_ENABLE_TESTFLAGS=1` (see source) |
 | `--report-console <file>` | Detachment probe, gated like the test flags above |
